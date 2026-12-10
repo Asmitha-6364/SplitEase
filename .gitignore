@@ -10,6 +10,7 @@ next-env.d.ts
 
 # Environment secrets
 .env
+.env.docker
 .env.local
 .env.development.local
 .env.test.local

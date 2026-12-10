@@ -62,6 +62,32 @@ describe('Phase 1: Security headers, central error handler, CSRF & Argon2id', ()
     expect(() => verifySameOrigin(goodReq)).not.toThrow();
   });
 
+  it('uses Render external URL when APP_ORIGIN is not configured', () => {
+    const previousAppOrigin = process.env.APP_ORIGIN;
+    const previousRenderExternalUrl = process.env.RENDER_EXTERNAL_URL;
+    delete process.env.APP_ORIGIN;
+    process.env.RENDER_EXTERNAL_URL = 'https://splitease.onrender.com';
+
+    try {
+      const req = new Request('https://splitease.onrender.com/api/groups', {
+        method: 'POST',
+        headers: { Origin: 'https://splitease.onrender.com' },
+      });
+      expect(() => verifySameOrigin(req)).not.toThrow();
+    } finally {
+      if (previousAppOrigin === undefined) {
+        delete process.env.APP_ORIGIN;
+      } else {
+        process.env.APP_ORIGIN = previousAppOrigin;
+      }
+      if (previousRenderExternalUrl === undefined) {
+        delete process.env.RENDER_EXTERNAL_URL;
+      } else {
+        process.env.RENDER_EXTERNAL_URL = previousRenderExternalUrl;
+      }
+    }
+  });
+
   it('enforces sliding-window rate limits with Retry-After', async () => {
     enforceRateLimit('test:ip', 2, 60_000);
     enforceRateLimit('test:ip', 2, 60_000);

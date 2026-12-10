@@ -17,7 +17,8 @@ export function verifySameOrigin(req: Request): void {
     return;
   }
 
-  const allowedOrigin = process.env.APP_ORIGIN || 'http://localhost:3000';
+  const allowedOrigin =
+    process.env.APP_ORIGIN || process.env.RENDER_EXTERNAL_URL || 'http://localhost:3000';
   const originHeader = req.headers.get('origin');
   if (originHeader) {
     if (originHeader !== allowedOrigin) {

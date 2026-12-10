@@ -92,7 +92,7 @@ All 35 cases from Section 5 of the problem statement are tracked with proving te
 | :--- | :--- | :---: |
 | `DATABASE_URL` | Primary PostgreSQL connection string (development/production DB) | Yes |
 | `TEST_DATABASE_URL` | Dedicated test PostgreSQL connection string (must end with `_test` or `-test`) | Test only |
-| `APP_ORIGIN` | Allowed origin for same-origin CSRF verification (e.g. `https://your-app.vercel.app`) | Yes |
+| `APP_ORIGIN` | Allowed origin for same-origin CSRF verification (e.g. `https://your-app.vercel.app`; Render uses `RENDER_EXTERNAL_URL` when unset) | Yes |
 | `SESSION_SECRET` | Minimum 16+ char secret (never placeholder in production) | Yes |
 | `CRON_SECRET` | Bearer secret protecting `POST /api/cron/auto-accept` | Yes |
 | `GEMINI_API_KEY` | Google Gemini API key (optional; omitting triggers safe manual fallback) | Optional |

@@ -61,3 +61,39 @@ If you also want background auto-acceptance when nobody opens the app:
 - [ ] `POST /api/cron/auto-accept` without `Authorization` returns `401`; with valid `Bearer CRON_SECRET` returns `200`.
 - [ ] Registered user can create a group, invite another user, add/accept/dispute an expense, confirm a settlement, and download a valid PDF via `/api/groups/[groupId]/export`.
 - [ ] Connect application runtime with the restricted DB role (not table owner) and confirm direct `UPDATE audit_logs` fails.
+
+## Docker Compose (Self-Hosted)
+
+The Compose setup runs the Next.js app and PostgreSQL. It binds both published ports to localhost; put a TLS reverse proxy in front of the app for public access. For production, use a restricted application database role and a separate migration/owner connection as described above.
+
+1. Copy the example environment file and set unique values for `POSTGRES_PASSWORD`, `DATABASE_URL`, `SESSION_SECRET`, and `CRON_SECRET`. `DATABASE_URL` must use the Compose service hostname `db`. Keep the database password URL-encoded in the connection string if it contains special characters.
+
+   ```powershell
+   Copy-Item .env.docker.example .env.docker
+   ```
+
+2. Start the database, apply migrations, then build and start the app:
+
+   ```powershell
+   docker compose --env-file .env.docker up -d db
+   docker compose --env-file .env.docker --profile migrate run --rm migrate
+   docker compose --env-file .env.docker up --build -d app
+   ```
+
+3. Open `http://localhost:3000`. For a public deployment, set `APP_ORIGIN` to the exact HTTPS URL and configure a TLS reverse proxy to forward requests to `127.0.0.1:3000`. Do not expose PostgreSQL port `5432` publicly.
+
+Useful commands:
+
+```powershell
+docker compose --env-file .env.docker ps
+docker compose --env-file .env.docker logs -f app
+docker compose --env-file .env.docker down
+```
+
+The `pgdata` volume persists the database when containers stop. Do not use `docker compose down -v` unless you intend to delete that data.
+
+## Render (Free Demo)
+
+The root `render.yaml` defines a public Docker web service and a private PostgreSQL database in Singapore. Connect the GitHub repository to Render and deploy the Blueprint from the Render Dashboard. Render assigns the public `onrender.com` URL; the app uses `RENDER_EXTERNAL_URL` for same-origin checks unless `APP_ORIGIN` is explicitly set.
+
+This Blueprint uses Render's free plans for a temporary demo: the web service can sleep after 15 minutes of inactivity, and the free database expires after 30 days and is then deleted. Do not store important or real user data on this plan. Database migrations run when the app starts because Render does not support pre-deploy commands on free web services. The public link allows anyone to visit and register; authentication and group membership still protect expense data.
