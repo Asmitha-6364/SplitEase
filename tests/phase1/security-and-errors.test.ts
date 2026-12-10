@@ -1,0 +1,117 @@
+import { describe, expect, it, beforeEach } from 'vitest';
+import { z } from 'zod';
+import { handleApiError, BadRequestError } from '@/lib/errors';
+import { enforceRateLimit, rateLimiter } from '@/lib/rateLimit';
+import { verifySameOrigin } from '@/lib/auth/guards';
+import { hashPassword, verifyPassword } from '@/lib/auth/password';
+import { securityHeaders } from '../../next.config';
+import { assertSafeTestDatabaseUrl } from '../lib/testDbGuard';
+
+describe('Phase 1: Security headers, central error handler, CSRF & Argon2id', () => {
+  beforeEach(() => {
+    rateLimiter.reset();
+  });
+
+  it('never leaks stack traces or internal details on unhandled errors', async () => {
+    const secretError = new Error('SELECT password_hash FROM users WHERE secret_db_path=/var/lib');
+    const res = handleApiError(secretError);
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    expect(body).toEqual({
+      error: {
+        code: 'INTERNAL_ERROR',
+        message: 'An unexpected internal error occurred',
+      },
+    });
+    expect(JSON.stringify(body)).not.toContain('password_hash');
+    expect(JSON.stringify(body)).not.toContain('stack');
+  });
+
+  it('formats AppError and ZodError cleanly without stack traces', async () => {
+    const appRes = handleApiError(new BadRequestError('INVALID_AMOUNT', 'Amount must be positive'));
+    expect(appRes.status).toBe(400);
+    expect(await appRes.json()).toEqual({
+      error: { code: 'INVALID_AMOUNT', message: 'Amount must be positive' },
+    });
+
+    const schema = z.object({ name: z.string().min(2) });
+    let zodErr: unknown;
+    try {
+      schema.parse({ name: '' });
+    } catch (e) {
+      zodErr = e;
+    }
+    const zodRes = handleApiError(zodErr);
+    expect(zodRes.status).toBe(400);
+    const zodBody = await zodRes.json();
+    expect(zodBody.error.code).toBe('VALIDATION_ERROR');
+    expect(zodBody.error.details.issues[0].path).toBe('name');
+  });
+
+  it('blocks cross-origin mutating requests and allows same-origin requests', () => {
+    const badReq = new Request('http://localhost:3000/api/groups', {
+      method: 'POST',
+      headers: { Origin: 'https://evil.example.com' },
+    });
+    expect(() => verifySameOrigin(badReq)).toThrow('Cross-origin request blocked');
+
+    const goodReq = new Request('http://localhost:3000/api/groups', {
+      method: 'POST',
+      headers: { Origin: 'http://localhost:3000' },
+    });
+    expect(() => verifySameOrigin(goodReq)).not.toThrow();
+  });
+
+  it('enforces sliding-window rate limits with Retry-After', async () => {
+    enforceRateLimit('test:ip', 2, 60_000);
+    enforceRateLimit('test:ip', 2, 60_000);
+    let caught: unknown;
+    try {
+      enforceRateLimit('test:ip', 2, 60_000);
+    } catch (e) {
+      caught = e;
+    }
+    const res = handleApiError(caught);
+    expect(res.status).toBe(429);
+    expect(res.headers.get('Retry-After')).toBeTruthy();
+  });
+
+  it('configures CSP and strict security headers', () => {
+    const map = new Map(securityHeaders.map((h) => [h.key, h.value]));
+    expect(map.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(map.get('X-Frame-Options')).toBe('DENY');
+    expect(map.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
+    const csp = map.get('Content-Security-Policy') ?? '';
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("object-src 'none'");
+    expect(csp).toContain("frame-ancestors 'none'");
+  });
+
+  it('hashes and verifies passwords with Argon2id', async () => {
+    const hashed = await hashPassword('CorrectHorseBattery99');
+    expect(hashed).toContain('$argon2id$');
+    expect(await verifyPassword(hashed, 'CorrectHorseBattery99')).toBe(true);
+    expect(await verifyPassword(hashed, 'WrongPassword')).toBe(false);
+  });
+
+  it('refuses non-test or matching dev database URLs in test guard', () => {
+    expect(() =>
+      assertSafeTestDatabaseUrl('postgresql://user:pass@ep-xyz.neon.tech/splitease_dev?sslmode=require'),
+    ).toThrow(/TEST GUARD ABORT/);
+    expect(() =>
+      assertSafeTestDatabaseUrl('postgresql://user:pass@ep-xyz.neon.tech/neondb?sslmode=require'),
+    ).toThrow(/TEST GUARD ABORT/);
+    expect(() =>
+      assertSafeTestDatabaseUrl(
+        'postgresql://user:pass@ep-xyz.neon.tech/splitease_test?sslmode=require',
+        'postgresql://user:pass@ep-xyz.neon.tech/splitease_test?sslmode=require',
+      ),
+    ).toThrow(/must not match/);
+    expect(
+      assertSafeTestDatabaseUrl(
+        'postgresql://user:pass@ep-xyz.neon.tech/splitease_test?sslmode=require',
+        'postgresql://user:pass@ep-xyz.neon.tech/splitease_dev?sslmode=require',
+      ),
+    ).toContain('splitease_test');
+  });
+});

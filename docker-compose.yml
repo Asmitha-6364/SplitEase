@@ -1,0 +1,21 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: splitease-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: splitease
+      POSTGRES_PASSWORD: splitease
+      POSTGRES_DB: splitease
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U splitease -d splitease"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgdata:

@@ -1,0 +1,372 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum MemberRole {
+  ADMIN
+  MEMBER
+}
+
+enum MemberStatus {
+  ACTIVE
+  LEFT_WITH_DUES
+  REMOVED
+}
+
+enum InviteStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+}
+
+enum ExpenseEntryType {
+  EXPENSE
+  REFUND
+}
+
+enum SplitType {
+  EQUAL
+  EXACT
+  PERCENTAGE
+  EXCLUSION
+}
+
+enum ExpenseStatus {
+  PENDING
+  ACCEPTED
+  DISPUTED
+  RESOLVED
+}
+
+enum ParticipantApproval {
+  PENDING
+  ACCEPTED
+  DISPUTED
+}
+
+enum SettlementStatus {
+  PENDING_CONFIRMATION
+  CONFIRMED
+  DISPUTED
+  CANCELLED
+}
+
+enum ConsentActionType {
+  REMOVE_MEMBER
+  CHANGE_AUTO_ACCEPT
+}
+
+enum ConsentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+enum AuditEntityType {
+  GROUP
+  MEMBER
+  INVITATION
+  EXPENSE
+  RECEIPT
+  SETTLEMENT
+  CONSENT
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique @db.VarChar(255)
+  name         String   @db.VarChar(120)
+  passwordHash String   @map("password_hash")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  sessions            Session[]
+  groupsCreated       Group[]
+  memberships         GroupMember[]
+  invitationsAccepted Invitation[]  @relation("InvitationAcceptedBy")
+  auditLogs           AuditLog[]    @relation("AuditActorUser")
+
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  tokenHash String   @unique @map("token_hash") @db.Char(64)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId], map: "idx_sessions_user")
+  @@index([expiresAt], map: "idx_sessions_expires")
+  @@map("sessions")
+}
+
+model Group {
+  id              String   @id @default(uuid()) @db.Uuid
+  name            String   @db.VarChar(120)
+  description     String?
+  currency        String   @default("INR") @db.Char(3)
+  autoAcceptHours Int      @default(48) @map("auto_accept_hours")
+  createdByUserId String   @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  createdBy       User                   @relation(fields: [createdByUserId], references: [id])
+  members         GroupMember[]
+  invitations     Invitation[]
+  expenses        Expense[]
+  settlements     Settlement[]
+  consentRequests AdminConsentRequest[]
+  notifications   Notification[]
+  auditLogs       AuditLog[]
+
+  @@index([createdByUserId], map: "idx_groups_created_by")
+  @@map("groups")
+}
+
+model GroupMember {
+  id          String       @id @default(uuid()) @db.Uuid
+  groupId     String       @map("group_id") @db.Uuid
+  userId      String?      @map("user_id") @db.Uuid
+  displayName String       @map("display_name") @db.VarChar(120)
+  isGuest     Boolean      @default(false) @map("is_guest")
+  role        MemberRole   @default(MEMBER)
+  status      MemberStatus @default(ACTIVE)
+  joinedAt    DateTime     @default(now()) @map("joined_at") @db.Timestamptz(6)
+  leftAt      DateTime?    @map("left_at") @db.Timestamptz(6)
+  claimedAt   DateTime?    @map("claimed_at") @db.Timestamptz(6)
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  group                  Group                 @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user                   User?                 @relation(fields: [userId], references: [id], onDelete: SetNull)
+  invitationsSent        Invitation[]          @relation("InvitationSentBy")
+  guestInvitations       Invitation[]          @relation("GuestInvitation")
+  expensesCreated        Expense[]             @relation("ExpenseCreator")
+  expensesDeleted        Expense[]             @relation("ExpenseDeleter")
+  expensePayers          ExpensePayer[]
+  expenseSplits          ExpenseSplit[]
+  receiptsUploaded       ExpenseReceipt[]
+  settlementsFrom        Settlement[]          @relation("SettlementFrom")
+  settlementsTo          Settlement[]          @relation("SettlementTo")
+  settlementsCreated     Settlement[]          @relation("SettlementCreator")
+  consentRequestsMade    AdminConsentRequest[] @relation("ConsentRequester")
+  consentRequestsTargeted AdminConsentRequest[] @relation("ConsentTarget")
+  notifications          Notification[]
+  auditLogs              AuditLog[]            @relation("AuditActorMember")
+
+  @@index([groupId, status], map: "idx_group_members_group_status")
+  @@index([userId], map: "idx_group_members_user")
+  @@map("group_members")
+}
+
+model Invitation {
+  id                String       @id @default(uuid()) @db.Uuid
+  groupId           String       @map("group_id") @db.Uuid
+  guestMemberId     String?      @map("guest_member_id") @db.Uuid
+  invitedEmail      String?      @map("invited_email") @db.VarChar(255)
+  tokenHash         String       @unique @map("token_hash") @db.Char(64)
+  invitedByMemberId String       @map("invited_by_member_id") @db.Uuid
+  status            InviteStatus @default(PENDING)
+  expiresAt         DateTime     @map("expires_at") @db.Timestamptz(6)
+  acceptedByUserId  String?      @map("accepted_by_user_id") @db.Uuid
+  acceptedAt        DateTime?    @map("accepted_at") @db.Timestamptz(6)
+  createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  group       Group        @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  guestMember GroupMember? @relation("GuestInvitation", fields: [guestMemberId], references: [id], onDelete: SetNull)
+  invitedBy   GroupMember  @relation("InvitationSentBy", fields: [invitedByMemberId], references: [id])
+  acceptedBy  User?        @relation("InvitationAcceptedBy", fields: [acceptedByUserId], references: [id])
+
+  @@index([groupId, status], map: "idx_invitations_group_status")
+  @@index([expiresAt], map: "idx_invitations_expires")
+  @@map("invitations")
+}
+
+model Expense {
+  id                String           @id @default(uuid()) @db.Uuid
+  groupId           String           @map("group_id") @db.Uuid
+  createdByMemberId String           @map("created_by_member_id") @db.Uuid
+  title             String           @db.VarChar(200)
+  notes             String?
+  rawInput          String?          @map("raw_input")
+  totalAmountPaise  BigInt           @map("total_amount_paise")
+  entryType         ExpenseEntryType @default(EXPENSE) @map("entry_type")
+  parentExpenseId   String?          @map("parent_expense_id") @db.Uuid
+  splitType         SplitType        @map("split_type")
+  status            ExpenseStatus    @default(PENDING)
+  expenseDate       DateTime         @map("expense_date") @db.Timestamptz(6)
+  autoAcceptAt      DateTime         @map("auto_accept_at") @db.Timestamptz(6)
+  idempotencyKey    String?          @map("idempotency_key") @db.VarChar(128)
+  version           Int              @default(1)
+  deletedAt         DateTime?        @map("deleted_at") @db.Timestamptz(6)
+  deletedByMemberId String?          @map("deleted_by_member_id") @db.Uuid
+  deleteReason      String?          @map("delete_reason")
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  group         Group            @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  createdBy     GroupMember      @relation("ExpenseCreator", fields: [createdByMemberId], references: [id])
+  deletedBy     GroupMember?     @relation("ExpenseDeleter", fields: [deletedByMemberId], references: [id])
+  parentExpense Expense?         @relation("ExpenseRefunds", fields: [parentExpenseId], references: [id], onDelete: Restrict)
+  refunds       Expense[]        @relation("ExpenseRefunds")
+  payers        ExpensePayer[]
+  splits        ExpenseSplit[]
+  receipts      ExpenseReceipt[]
+
+  @@index([groupId, expenseDate(sort: Desc)], map: "idx_expenses_group_date")
+  @@index([groupId, status, deletedAt], map: "idx_expenses_group_status_deleted")
+  @@index([parentExpenseId], map: "idx_expenses_parent")
+  @@map("expenses")
+}
+
+model ExpensePayer {
+  id              String @id @default(uuid()) @db.Uuid
+  expenseId       String @map("expense_id") @db.Uuid
+  memberId        String @map("member_id") @db.Uuid
+  paidAmountPaise BigInt @map("paid_amount_paise")
+
+  expense Expense     @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  member  GroupMember @relation(fields: [memberId], references: [id])
+
+  @@unique([expenseId, memberId], map: "uq_expense_payers_expense_member")
+  @@index([memberId], map: "idx_expense_payers_member")
+  @@map("expense_payers")
+}
+
+model ExpenseSplit {
+  id              String              @id @default(uuid()) @db.Uuid
+  expenseId       String              @map("expense_id") @db.Uuid
+  memberId        String              @map("member_id") @db.Uuid
+  owedAmountPaise BigInt              @map("owed_amount_paise")
+  percentageBps   Int?                @map("percentage_bps")
+  approvalStatus  ParticipantApproval @default(PENDING) @map("approval_status")
+  disputeReason   String?             @map("dispute_reason")
+  respondedAt     DateTime?           @map("responded_at") @db.Timestamptz(6)
+
+  expense Expense     @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  member  GroupMember @relation(fields: [memberId], references: [id])
+
+  @@unique([expenseId, memberId], map: "uq_expense_splits_expense_member")
+  @@index([memberId, approvalStatus], map: "idx_expense_splits_member_status")
+  @@map("expense_splits")
+}
+
+model ExpenseReceipt {
+  id                 String   @id @default(uuid()) @db.Uuid
+  expenseId          String   @map("expense_id") @db.Uuid
+  uploadedByMemberId String   @map("uploaded_by_member_id") @db.Uuid
+  storageKey         String   @map("storage_key")
+  originalFilename   String   @map("original_filename") @db.VarChar(255)
+  mimeType           String   @map("mime_type") @db.VarChar(100)
+  sizeBytes          Int      @map("size_bytes")
+  sha256             String   @db.Char(64)
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  expense    Expense     @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  uploadedBy GroupMember @relation(fields: [uploadedByMemberId], references: [id])
+
+  @@index([expenseId], map: "idx_expense_receipts_expense")
+  @@map("expense_receipts")
+}
+
+model Settlement {
+  id                  String           @id @default(uuid()) @db.Uuid
+  groupId             String           @map("group_id") @db.Uuid
+  fromMemberId        String           @map("from_member_id") @db.Uuid
+  toMemberId          String           @map("to_member_id") @db.Uuid
+  amountPaise         BigInt           @map("amount_paise")
+  paymentNote         String?          @map("payment_note") @db.VarChar(255)
+  payerConfirmed      Boolean          @default(false) @map("payer_confirmed")
+  payerConfirmedAt    DateTime?        @map("payer_confirmed_at") @db.Timestamptz(6)
+  receiverConfirmed   Boolean          @default(false) @map("receiver_confirmed")
+  receiverConfirmedAt DateTime?        @map("receiver_confirmed_at") @db.Timestamptz(6)
+  status              SettlementStatus @default(PENDING_CONFIRMATION)
+  disputeReason       String?          @map("dispute_reason")
+  createdByMemberId   String           @map("created_by_member_id") @db.Uuid
+  idempotencyKey      String?          @map("idempotency_key") @db.VarChar(128)
+  version             Int              @default(1)
+  createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  group      Group       @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  fromMember GroupMember @relation("SettlementFrom", fields: [fromMemberId], references: [id])
+  toMember   GroupMember @relation("SettlementTo", fields: [toMemberId], references: [id])
+  createdBy  GroupMember @relation("SettlementCreator", fields: [createdByMemberId], references: [id])
+
+  @@index([groupId, status], map: "idx_settlements_group_status")
+  @@index([fromMemberId, toMemberId], map: "idx_settlements_from_to")
+  @@map("settlements")
+}
+
+model AdminConsentRequest {
+  id                  String            @id @default(uuid()) @db.Uuid
+  groupId             String            @map("group_id") @db.Uuid
+  requestedByMemberId String            @map("requested_by_member_id") @db.Uuid
+  targetMemberId      String?           @map("target_member_id") @db.Uuid
+  actionType          ConsentActionType @map("action_type")
+  payload             Json
+  requiredApprovals   Int               @map("required_approvals")
+  approvedByMemberIds String[]          @default([]) @map("approved_by_member_ids") @db.Uuid
+  status              ConsentStatus     @default(PENDING)
+  expiresAt           DateTime          @map("expires_at") @db.Timestamptz(6)
+  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  group        Group        @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  requestedBy  GroupMember  @relation("ConsentRequester", fields: [requestedByMemberId], references: [id])
+  targetMember GroupMember? @relation("ConsentTarget", fields: [targetMemberId], references: [id])
+
+  @@index([groupId, status], map: "idx_consent_group_status")
+  @@map("admin_consent_requests")
+}
+
+model Notification {
+  id                String           @id @default(uuid()) @db.Uuid
+  groupId           String           @map("group_id") @db.Uuid
+  recipientMemberId String           @map("recipient_member_id") @db.Uuid
+  type              String           @db.VarChar(64)
+  title             String           @db.VarChar(200)
+  body              String
+  entityType        AuditEntityType? @map("entity_type")
+  entityId          String?          @map("entity_id") @db.Uuid
+  readAt            DateTime?        @map("read_at") @db.Timestamptz(6)
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  group     Group       @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  recipient GroupMember @relation(fields: [recipientMemberId], references: [id], onDelete: Cascade)
+
+  @@index([recipientMemberId, readAt, createdAt(sort: Desc)], map: "idx_notifications_recipient")
+  @@map("notifications")
+}
+
+model AuditLog {
+  id            String          @id @default(uuid()) @db.Uuid
+  groupId       String          @map("group_id") @db.Uuid
+  actorMemberId String?         @map("actor_member_id") @db.Uuid
+  actorUserId   String?         @map("actor_user_id") @db.Uuid
+  entityType    AuditEntityType @map("entity_type")
+  entityId      String          @map("entity_id") @db.Uuid
+  action        String          @db.VarChar(64)
+  beforeState   Json?           @map("before_state")
+  afterState    Json?           @map("after_state")
+  metadata      Json?
+  prevHash      String?         @map("prev_hash") @db.Char(64)
+  entryHash     String?         @map("entry_hash") @db.Char(64)
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  group       Group        @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  actorMember GroupMember? @relation("AuditActorMember", fields: [actorMemberId], references: [id])
+  actorUser   User?        @relation("AuditActorUser", fields: [actorUserId], references: [id])
+
+  @@index([groupId, createdAt(sort: Desc)], map: "idx_audit_logs_group_created")
+  @@index([entityType, entityId], map: "idx_audit_logs_entity")
+  @@map("audit_logs")
+}
