@@ -17,11 +17,30 @@ export function verifySameOrigin(req: Request): void {
     return;
   }
 
-  const allowedOrigin =
-    process.env.APP_ORIGIN || process.env.RENDER_EXTERNAL_URL || 'http://localhost:3000';
+  const allowedOrigins = [
+    process.env.APP_ORIGIN,
+    process.env.RENDER_EXTERNAL_URL,
+    process.env.VERCEL_URL,
+  ]
+    .filter((value): value is string => Boolean(value))
+    .map((value) => {
+      const url = new URL(value.includes('://') ? value : `https://${value}`);
+      return url.origin;
+    });
+
+  if (allowedOrigins.length === 0) {
+    allowedOrigins.push('http://localhost:3000');
+  }
+
   const originHeader = req.headers.get('origin');
   if (originHeader) {
-    if (originHeader !== allowedOrigin) {
+    let requestOrigin: string;
+    try {
+      requestOrigin = new URL(originHeader).origin;
+    } catch {
+      throw new ForbiddenError('Invalid request origin');
+    }
+    if (!allowedOrigins.includes(requestOrigin)) {
       throw new ForbiddenError('Cross-origin request blocked');
     }
     return;
@@ -31,7 +50,7 @@ export function verifySameOrigin(req: Request): void {
   if (refererHeader) {
     try {
       const refOrigin = new URL(refererHeader).origin;
-      if (refOrigin !== allowedOrigin) {
+      if (!allowedOrigins.includes(refOrigin)) {
         throw new ForbiddenError('Cross-origin referer blocked');
       }
     } catch {

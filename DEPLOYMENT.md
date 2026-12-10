@@ -21,6 +21,7 @@ In your hosting provider dashboard (Vercel Project Settings -> Environment Varia
 - `GEMINI_MODEL`: Optional model override (e.g. `gemini-2.5-flash` or `gemini-3.5-flash-lite`)
 
 > Never configure `TEST_DATABASE_URL` or run `prisma/seed.ts` against production. `src/instrumentation.ts` enforces at runtime that `SESSION_SECRET` and `CRON_SECRET` are present and non-placeholder when `NODE_ENV=production`.
+> On Vercel, `VERCEL_URL` is used automatically to allow same-origin form submissions on the current deployment (including preview deployments). Keep `APP_ORIGIN` set to the canonical production URL; do not set it to a preview URL.
 
 ## 3. Run Database Migrations (Including `audit_logs` Trigger)
 

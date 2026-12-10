@@ -32,14 +32,25 @@ export default function HomePage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
+      if (!res.headers.get('content-type')?.includes('application/json')) {
+        setError(`Authentication service returned an unexpected response (HTTP ${res.status}).`);
+        return;
+      }
+
+      let data: { error?: { message?: string } };
+      try {
+        data = await res.json();
+      } catch {
+        setError('Authentication service returned an invalid response. Please try again.');
+        return;
+      }
       if (!res.ok) {
         setError(data?.error?.message ?? 'Authentication failed');
         return;
       }
       router.push('/groups');
     } catch {
-      setError('Network error while authenticating');
+      setError('Unable to reach the authentication service. Check your connection and try again.');
     } finally {
       setLoading(false);
     }

@@ -65,8 +65,10 @@ describe('Phase 1: Security headers, central error handler, CSRF & Argon2id', ()
   it('uses Render external URL when APP_ORIGIN is not configured', () => {
     const previousAppOrigin = process.env.APP_ORIGIN;
     const previousRenderExternalUrl = process.env.RENDER_EXTERNAL_URL;
+    const previousVercelUrl = process.env.VERCEL_URL;
     delete process.env.APP_ORIGIN;
     process.env.RENDER_EXTERNAL_URL = 'https://splitease.onrender.com';
+    delete process.env.VERCEL_URL;
 
     try {
       const req = new Request('https://splitease.onrender.com/api/groups', {
@@ -84,6 +86,61 @@ describe('Phase 1: Security headers, central error handler, CSRF & Argon2id', ()
         delete process.env.RENDER_EXTERNAL_URL;
       } else {
         process.env.RENDER_EXTERNAL_URL = previousRenderExternalUrl;
+      }
+      if (previousVercelUrl === undefined) {
+        delete process.env.VERCEL_URL;
+      } else {
+        process.env.VERCEL_URL = previousVercelUrl;
+      }
+    }
+  });
+
+  it('allows the configured canonical origin and the current Vercel deployment origin', () => {
+    const previousAppOrigin = process.env.APP_ORIGIN;
+    const previousRenderExternalUrl = process.env.RENDER_EXTERNAL_URL;
+    const previousVercelUrl = process.env.VERCEL_URL;
+    process.env.APP_ORIGIN = 'https://splitease.example.com';
+    delete process.env.RENDER_EXTERNAL_URL;
+    process.env.VERCEL_URL = 'splitease-git-feature-team.vercel.app';
+
+    try {
+      const canonicalReq = new Request('https://splitease.example.com/api/auth/register', {
+        method: 'POST',
+        headers: { Origin: 'https://splitease.example.com' },
+      });
+      const previewReq = new Request(
+        'https://splitease-git-feature-team.vercel.app/api/auth/register',
+        {
+          method: 'POST',
+          headers: { Origin: 'https://splitease-git-feature-team.vercel.app' },
+        },
+      );
+      const crossOriginReq = new Request(
+        'https://splitease-git-feature-team.vercel.app/api/auth/register',
+        {
+          method: 'POST',
+          headers: { Origin: 'https://attacker.example' },
+        },
+      );
+
+      expect(() => verifySameOrigin(canonicalReq)).not.toThrow();
+      expect(() => verifySameOrigin(previewReq)).not.toThrow();
+      expect(() => verifySameOrigin(crossOriginReq)).toThrow('Cross-origin request blocked');
+    } finally {
+      if (previousAppOrigin === undefined) {
+        delete process.env.APP_ORIGIN;
+      } else {
+        process.env.APP_ORIGIN = previousAppOrigin;
+      }
+      if (previousRenderExternalUrl === undefined) {
+        delete process.env.RENDER_EXTERNAL_URL;
+      } else {
+        process.env.RENDER_EXTERNAL_URL = previousRenderExternalUrl;
+      }
+      if (previousVercelUrl === undefined) {
+        delete process.env.VERCEL_URL;
+      } else {
+        process.env.VERCEL_URL = previousVercelUrl;
       }
     }
   });
